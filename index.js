@@ -149,12 +149,47 @@ const server = app.listen(PORT, () => {
   console.log(`HTTP server listening on port ${PORT}.`);
 });
 
-async function shutdown(signal) {
-  console.log(`Received ${signal}. Shutting down...`);
+const SHUTDOWN_TIMEOUT = 10_000;
+let shutdownPromise;
 
-  twitchNotification.destroy();
-  server.close();
-  client.destroy();
+async function shutdown(signal) {
+  if (shutdownPromise) {
+    return shutdownPromise;
+  }
+
+  shutdownPromise = (async () => {
+    console.log(`Received ${signal}. Shutting down...`);
+
+    twitchNotification.destroy();
+
+    await new Promise((resolve) => {
+      let settled = false;
+      const finish = (graceful) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        resolve(graceful);
+      };
+
+      const timeout = setTimeout(() => {
+        console.warn("HTTP server shutdown timed out; closing active connections.");
+        server.closeAllConnections?.();
+        finish(false);
+      }, SHUTDOWN_TIMEOUT);
+      timeout.unref?.();
+
+      server.close((error) => {
+        if (error) {
+          console.error("Failed to close HTTP server:", error);
+        }
+        finish(!error);
+      });
+    });
+
+    client.destroy();
+  })();
+
+  return shutdownPromise;
 }
 
 process.on("SIGINT", () => void shutdown("SIGINT"));
