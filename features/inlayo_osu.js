@@ -703,6 +703,9 @@ function createScoreEmbed(player, score, mode, scope, index = 1, attemptNum = 1)
     ? `${beatmap.title} [${beatmap.version}]`
     : mapName;
   const recentTitle = `${recentMapName} +${mods}${Number.isFinite(starRating) ? ` [${starRating.toFixed(2)}★]` : ""}`;
+  const footerText = isRecent
+    ? "Try #" + attemptNum + " \u00b7 " + (formatTimeAgo(score.play_time) || "Recently") + " \u00b7 On osu! Bancho Server"
+    : "Top score #" + index + " \u00b7 " + (formatTimeAgo(score.play_time) || "Recently") + " \u00b7 On osu! Bancho Server";
 
   const embed = new EmbedBuilder()
     .setColor(0xaaaaff)
@@ -718,11 +721,7 @@ function createScoreEmbed(player, score, mode, scope, index = 1, attemptNum = 1)
         ? urls.beatmap(beatmap.id)
         : urls.profile(player.id),
     )
-    .setFooter({
-      text: isRecent
-        ? `Try #${attemptNum} · ${formatTimeAgo(score.play_time) || "Recently"} · On osu! Bancho Server`
-        : `Top score #${index} · ${formatTimeAgo(score.play_time) || "Recently"} · On osu! Bancho Server`,
-    );
+    .setFooter({ text: footerText });
 
   embed.setDescription(
     createRecentScoreDescription(score, mode, beatmap, performance),
@@ -755,9 +754,10 @@ function createScoresEmbed(player, scores, mode, page, pageSize) {
     const number = page * pageSize + index + 1;
     const grade = `${score.grade || "?"}${score.perfect ? " FC" : ""}`;
     const hitCounts = getScoreHitCounts(score, mode);
+    const starRating = Number(beatmap?.diff);
 
     return [
-      `**#${number} ${mapLink}** +${formatMods(score.mods)} · ${Number.isFinite(Number(beatmap?.diff)) ? `${Number(beatmap.diff).toFixed(2)}★` : ""}`,
+      `**#${number} ${mapLink}** +${formatMods(score.mods)}${Number.isFinite(starRating) ? ` · ${starRating.toFixed(2)}★` : ""}`,
       `▸ **${grade}** ▸ **${performance}** ▸ ${getAccuracy(score.acc)}\n▸ ${formatNumber(score.score)} ▸ x${formatNumber(score.max_combo)}/${formatNumber(beatmap?.max_combo)} ▸ [${hitCounts}]`,
     ].join("\n");
   });
@@ -769,14 +769,11 @@ function createScoresEmbed(player, scores, mode, page, pageSize) {
       iconURL: urls.avatar(player.id),
     })
     .setURL(urls.profile(player.id))
-    .setDescription(
-      lines.join("\n").slice(0, 4096),
-    )
+    .setDescription(lines.join("\n").slice(0, 4096))
     .setFooter({
       text: `On osu! Bancho Server · Page ${page + 1}`,
-    });
-
-  embed.setThumbnail(urls.avatar(player.id));
+    })
+    .setThumbnail(urls.avatar(player.id));
 
   return embed;
 }
