@@ -549,15 +549,61 @@ function formatMods(mods) {
   return names.length > 0 ? names.join("") : "NM";
 }
 
-function formatDate(value) {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? null
-    : date.toLocaleString("en-US", {
-        dateStyle: "medium",
-        timeStyle: "short",
-        timeZone: "UTC",
-      });
+function getScoreHitCounts(score, mode) {
+  const countsByMode = {
+    0: [score.n300, score.n100, score.n50, score.nmiss],
+    1: [score.n300, score.n100, score.nmiss],
+    2: [score.n300, score.n100, score.n50, score.nkatu, score.nmiss],
+    3: [score.n300, score.n100, score.n50, score.ngeki, score.nkatu, score.nmiss],
+  };
+
+  return (countsByMode[mode] ?? countsByMode[0])
+    .map((count) => String(Number(count) || 0))
+    .join("/");
+}
+
+function getStandardFullComboAccuracy(score, mode) {
+  if (![0, 4, 8].includes(mode)) {
+    return null;
+  }
+
+  const n300 = Number(score.n300) || 0;
+  const n100 = Number(score.n100) || 0;
+  const n50 = Number(score.n50) || 0;
+  const nmiss = Number(score.nmiss) || 0;
+  const totalHits = n300 + n100 + n50 + nmiss;
+  if (totalHits === 0) {
+    return null;
+  }
+
+  const fullComboAccuracy =
+    ((n300 + nmiss) * 300 + n100 * 100 + n50 * 50) / (totalHits * 300);
+  return `${(fullComboAccuracy * 100).toFixed(2)}%`;
+}
+
+function getRecentModeLabel(mode) {
+  const modeLabels = {
+    0: "osu! Standard",
+    1: "osu! Taiko",
+    2: "osu! Catch",
+    3: "osu! Mania",
+    4: "osu! Relax Standard",
+    5: "osu! Relax Taiko",
+    6: "osu! Relax Catch",
+    8: "osu! Autopilot Standard",
+  };
+
+  return modeLabels[mode] ?? getEmbedModeName(mode);
+}
+
+function createRecentScoreDescription(score, mode, beatmap, performance) {
+  const hitCounts = getScoreHitCounts(score, mode);
+  const fullComboAccuracy = getStandardFullComboAccuracy(score, mode);
+
+  return [
+    `▸ **${score.grade || "?"}${score.perfect ? " FC" : ""}** ▸ **${performance}**${fullComboAccuracy ? ` (${fullComboAccuracy} FC)` : ""} ▸ ${getAccuracy(score.acc)}`,
+    `▸ ${formatNumber(score.score)} ▸ x${formatNumber(score.max_combo)}/${formatNumber(beatmap?.max_combo)} ▸ [${hitCounts}]`,
+  ].join("\n");
 }
 
 function formatTimeAgo(value) {
@@ -620,96 +666,67 @@ function createProfileEmbed(player, stats, mode) {
   return new EmbedBuilder()
     .setColor(0xaaaaff)
     .setAuthor({
-      name: player.name,
+      name: `${getRecentModeLabel(mode)} Profile for ${player.name}`.slice(0, 256),
       url: urls.profile(player.id),
       iconURL: urls.avatar(player.id),
     })
     .setURL(urls.profile(player.id))
     .setDescription(
       [
-        `Accuracy: **${getAccuracy(stats.acc)}**`,
-        `Playcount: **${formatNumber(stats.plays)}** (${formatPlaytime(stats.playtime)})`,
-        `Max combo: **${formatNumber(stats.max_combo)}x**`,
-        `Grades: XH **${formatNumber(stats.xh_count)}** · X **${formatNumber(stats.x_count)}** · SH **${formatNumber(stats.sh_count)}** · S **${formatNumber(stats.s_count)}** · A **${formatNumber(stats.a_count)}**`,
+        `▸ **${getEmbedModeName(mode)} Rank:** ${rank} · Country: ${countryRank}`,
+        `▸ **${formatNumber(Math.round(stats.pp))}PP** · ${getAccuracy(stats.acc)}`,
+        `▸ **Playcount:** ${formatNumber(stats.plays)} · ${formatPlaytime(stats.playtime)}`,
+        `▸ **Max combo:** ${formatNumber(stats.max_combo)}x`,
+        `▸ **Ranks:** XH ${formatNumber(stats.xh_count)} · X ${formatNumber(stats.x_count)} · SH ${formatNumber(stats.sh_count)} · S ${formatNumber(stats.s_count)} · A ${formatNumber(stats.a_count)}`,
       ].join("\n"),
     )
     .setThumbnail(urls.avatar(player.id))
-    .addFields(
-      {
-        name: "Performance",
-        value: `**${formatNumber(Math.round(stats.pp))}pp**\nGlobal: **${rank}** · Country: **${countryRank}**`,
-        inline: true,
-      },
-      {
-        name: "Score",
-        value: `Ranked: **${formatNumber(stats.rscore)}**\nTotal: **${formatNumber(stats.tscore)}**`,
-        inline: true,
-      },
-    )
     .setFooter({
-      text: `Mode: ${getEmbedModeName(mode)} • Joined Inlayo's osu private server ${formatJoinedDate(player.creation_time)}`,
+      text: `On osu! Bancho Server · Joined ${formatJoinedDate(player.creation_time)} · Ranked score ${formatNumber(stats.rscore)} · Total score ${formatNumber(stats.tscore)}`,
     });
 }
 
-function createScoreEmbed(player, score, mode, scope, index = 1) {
+function createScoreEmbed(player, score, mode, scope, index = 1, attemptNum = 1) {
   const isRecent = scope === "recent";
   const urls = getServerUrls();
   const beatmap = score.beatmap;
   const pp = Number(score.pp);
   const scoreValue = Number(score.score);
   const mapName = getMapName(beatmap);
+  const mods = formatMods(score.mods);
+  const starRating = Number(beatmap?.diff);
   const performance =
     Number.isFinite(pp) && pp > 0
-      ? `${pp.toFixed(2)}pp`
+      ? `${pp.toFixed(2)}PP`
       : `${formatNumber(scoreValue)} score`;
-  const misses = Number(score.nmiss) || 0;
-  const date = formatDate(score.play_time);
+  const recentMapName = beatmap
+    ? `${beatmap.title} [${beatmap.version}]`
+    : mapName;
+  const recentTitle = `${recentMapName} +${mods}${Number.isFinite(starRating) ? ` [${starRating.toFixed(2)}★]` : ""}`;
 
   const embed = new EmbedBuilder()
     .setColor(0xaaaaff)
     .setAuthor({
-      name: player.name,
-      url: urls.profile(player.id),
-      ...(!isRecent && { iconURL: urls.avatar(player.id) }),
+      name: recentTitle.slice(0, 256),
+      url: beatmap
+        ? urls.beatmap(beatmap.id)
+        : urls.profile(player.id),
+      iconURL: urls.avatar(player.id),
     })
-    .setTitle(mapName.slice(0, 256))
     .setURL(
-      isRecent && Number.isInteger(score.id)
-        ? urls.score(score.id)
-        : beatmap
-          ? urls.beatmap(beatmap.id)
-          : urls.profile(player.id),
+      beatmap
+        ? urls.beatmap(beatmap.id)
+        : urls.profile(player.id),
     )
     .setFooter({
-      text: `${isRecent ? `Recent score #${index}` : `Top score #${index}`} • ${getEmbedModeName(mode)}${date ? ` • ${date}` : ""}`,
-    })
-    .addFields(
-      {
-        name: "Performance",
-        value: `${score.grade || "?"}${score.perfect ? " FC" : ""} · **${performance}**`,
-        inline: true,
-      },
-      {
-        name: "Accuracy",
-        value: getAccuracy(score.acc),
-        inline: true,
-      },
-      {
-        name: "Combo",
-        value: `[**${formatNumber(score.max_combo)}x**/${formatNumber(beatmap?.max_combo)}x]`,
-        inline: true,
-      },
-      {
-        name: "Misses",
-        value: formatNumber(misses),
-        inline: true,
-      },
-      {
-        name: "Mods",
-        value: formatMods(score.mods),
-        inline: true,
-      },
+      text: isRecent
+        ? `Try #${attemptNum} · ${formatTimeAgo(score.play_time) || "Recently"} · On osu! Bancho Server`
+        : `Top score #${index} · ${formatTimeAgo(score.play_time) || "Recently"} · On osu! Bancho Server`,
     );
+
+  embed.setDescription(
+    createRecentScoreDescription(score, mode, beatmap, performance),
+  );
 
   if (Number.isInteger(beatmap?.set_id) && beatmap.set_id > 0) {
     embed.setThumbnail(urls.beatmapThumbnail(beatmap.set_id));
@@ -733,22 +750,21 @@ function createScoresEmbed(player, scores, mode, page, pageSize) {
     const scoreValue = Number(score.score);
     const performance =
       Number.isFinite(pp) && pp > 0
-        ? `${pp.toFixed(2)}pp`
+        ? `${pp.toFixed(2)}PP`
         : `${formatNumber(scoreValue)} score`;
-    const misses = Number(score.nmiss) || 0;
     const number = page * pageSize + index + 1;
     const grade = `${score.grade || "?"}${score.perfect ? " FC" : ""}`;
-    const maxCombo = formatNumber(beatmap?.max_combo);
+    const hitCounts = getScoreHitCounts(score, mode);
 
     return [
-      `**#${number} ${grade} ${mapLink}**`,
-      `${performance} (${getAccuracy(score.acc)}) [**${formatNumber(score.max_combo)}x**/${maxCombo}x] x ${formatNumber(misses)} **+${formatMods(score.mods)}**`,
+      `**#${number} ${mapLink}** +${formatMods(score.mods)} · ${Number.isFinite(Number(beatmap?.diff)) ? `${Number(beatmap.diff).toFixed(2)}★` : ""}`,
+      `▸ **${grade}** ▸ **${performance}** ▸ ${getAccuracy(score.acc)}\n▸ ${formatNumber(score.score)} ▸ x${formatNumber(score.max_combo)}/${formatNumber(beatmap?.max_combo)} ▸ [${hitCounts}]`,
     ].join("\n");
   });
   const embed = new EmbedBuilder()
     .setColor(0xaaaaff)
     .setAuthor({
-      name: player.name,
+      name: `${getRecentModeLabel(mode)} Top Plays for ${player.name}`.slice(0, 256),
       url: urls.profile(player.id),
       iconURL: urls.avatar(player.id),
     })
@@ -757,7 +773,7 @@ function createScoresEmbed(player, scores, mode, page, pageSize) {
       lines.join("\n").slice(0, 4096),
     )
     .setFooter({
-      text: `Page ${page + 1} • Mode: ${getEmbedModeName(mode)}`,
+      text: `On osu! Bancho Server · Page ${page + 1}`,
     });
 
   embed.setThumbnail(urls.avatar(player.id));
@@ -823,6 +839,7 @@ function createRecentPaginationSession(
   index,
   hasNext,
   score,
+  attemptNum,
 ) {
   if (!ownerId) {
     return null;
@@ -844,6 +861,7 @@ function createRecentPaginationSession(
     index,
     hasNext,
     score,
+    attemptNum,
     expiresAt: now + TOP_SESSION_TTL,
   });
 
@@ -1049,11 +1067,11 @@ async function executeCommand(interaction) {
   const pageSize =
     spec.type === "top" ? (getOption(interaction, "limit") ?? TOP_PAGE_SIZE) : 1;
   const limit =
-    index !== undefined
-      ? 1
-      : spec.type === "top"
-        ? pageSize
-        : 1;
+    spec.type === "recent"
+      ? (index ?? 50)
+      : index !== undefined
+        ? 1
+        : pageSize;
   const offset = index === undefined ? 0 : index - 1;
   const includeFailed = scope === "recent" && !spec.passes;
   const scoresRequest = getPlayerScores(
@@ -1062,7 +1080,7 @@ async function executeCommand(interaction) {
     scope,
     limit,
     includeFailed,
-    offset,
+    spec.type === "recent" ? 0 : offset,
     spec.type === "top" ? SCORE_API_TIMEOUT : API_TIMEOUT,
   );
   const nextRecentScoresRequest =
@@ -1081,7 +1099,7 @@ async function executeCommand(interaction) {
     nextRecentScoresRequest,
   ]);
 
-  if (scores.length === 0) {
+  if (scores.length === 0 || (spec.type === "recent" && scores.length <= offset)) {
     return {
       content:
         spec.type === "recent"
@@ -1093,6 +1111,14 @@ async function executeCommand(interaction) {
   if (spec.type === "recent") {
     const scoreIndex = offset + 1;
     const hasNext = nextRecentScores.length > 0;
+    const selectedScore = scores[offset];
+    let attemptNum = 1;
+    if (selectedScore.beatmap?.id) {
+      for (let i = offset; i >= 0; i -= 1) {
+        if (scores[i]?.beatmap?.id !== selectedScore.beatmap.id) break;
+        attemptNum += i === offset ? 0 : 1;
+      }
+    }
     const sessionId = createRecentPaginationSession(
       player,
       mode,
@@ -1100,11 +1126,13 @@ async function executeCommand(interaction) {
       includeFailed,
       scoreIndex,
       hasNext,
-      scores[0],
+      selectedScore,
+      attemptNum,
     );
 
     return {
-      embeds: [createScoreEmbed(player, scores[0], mode, scope, scoreIndex)],
+      content: `**Recent ${getRecentModeLabel(mode)} Play for ${player.name}:**`,
+      embeds: [createScoreEmbed(player, selectedScore, mode, scope, scoreIndex, attemptNum)],
       components: createRecentPaginationComponents(
         sessionId,
         scoreIndex,
@@ -1115,6 +1143,7 @@ async function executeCommand(interaction) {
 
   if (index !== undefined) {
     return {
+      content: `**Top ${getRecentModeLabel(mode)} Play #${offset + 1} for ${player.name}:**`,
       embeds: [
         createScoreEmbed(
           player,
@@ -1334,6 +1363,10 @@ async function handleRecentComponentInteraction(interaction) {
 
     session.index = index;
     session.hasNext = nextScores.length > 0;
+    session.attemptNum =
+      scores[0].beatmap?.id === session.score.beatmap?.id
+        ? Math.max(1, session.attemptNum + (direction === "next" ? 1 : -1))
+        : 1;
     session.score = scores[0];
     session.expiresAt = Date.now() + TOP_SESSION_TTL;
 
@@ -1345,6 +1378,7 @@ async function handleRecentComponentInteraction(interaction) {
           session.mode,
           "recent",
           session.index,
+          session.attemptNum,
         ),
       ],
       components: createRecentPaginationComponents(
