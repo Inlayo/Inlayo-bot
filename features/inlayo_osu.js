@@ -562,25 +562,6 @@ function getScoreHitCounts(score, mode) {
     .join("/");
 }
 
-function getStandardFullComboAccuracy(score, mode) {
-  if (![0, 4, 8].includes(mode)) {
-    return null;
-  }
-
-  const n300 = Number(score.n300) || 0;
-  const n100 = Number(score.n100) || 0;
-  const n50 = Number(score.n50) || 0;
-  const nmiss = Number(score.nmiss) || 0;
-  const totalHits = n300 + n100 + n50 + nmiss;
-  if (totalHits === 0) {
-    return null;
-  }
-
-  const fullComboAccuracy =
-    ((n300 + nmiss) * 300 + n100 * 100 + n50 * 50) / (totalHits * 300);
-  return `${(fullComboAccuracy * 100).toFixed(2)}%`;
-}
-
 function getRecentModeLabel(mode) {
   const modeLabels = {
     0: "osu! Standard",
@@ -598,11 +579,22 @@ function getRecentModeLabel(mode) {
 
 function createRecentScoreDescription(score, mode, beatmap, performance) {
   const hitCounts = getScoreHitCounts(score, mode);
-  const fullComboAccuracy = getStandardFullComboAccuracy(score, mode);
+  const totalLengthMs = Number(beatmap?.total_length) * 1000;
+  const elapsedMs = Number(score.time_elapsed);
+  const mapCompletion =
+    Number(score.status) === 0 &&
+    Number.isFinite(totalLengthMs) &&
+    totalLengthMs > 0 &&
+    Number.isFinite(elapsedMs)
+      ? (elapsedMs / totalLengthMs) * 100
+      : null;
 
   return [
-    `▸ **${score.grade || "?"}${score.perfect ? " FC" : ""}** ▸ **${performance}**${fullComboAccuracy ? ` (${fullComboAccuracy} FC)` : ""} ▸ ${getAccuracy(score.acc)}`,
+    `▸ **${score.grade || "?"}${score.perfect ? " FC" : ""}** ▸ **${performance}** ▸ ${getAccuracy(score.acc)}`,
     `▸ ${formatNumber(score.score)} ▸ x${formatNumber(score.max_combo)}/${formatNumber(beatmap?.max_combo)} ▸ [${hitCounts}]`,
+    ...(mapCompletion !== null && mapCompletion < 100
+      ? [`▸ **Map Completion:** ${mapCompletion.toFixed(2)}%`]
+      : []),
   ].join("\n");
 }
 
@@ -704,7 +696,7 @@ function createScoreEmbed(player, score, mode, scope, index = 1, attemptNum = 1)
     : mapName;
   const recentTitle = `${recentMapName} +${mods}${Number.isFinite(starRating) ? ` [${starRating.toFixed(2)}★]` : ""}`;
   const footerText = isRecent
-    ? "Try #" + attemptNum + " \u00b7 " + (formatTimeAgo(score.play_time) || "Recently") + " \u00b7 On osu! Bancho Server"
+    ? "Try #" + attemptNum + " \u00b7 On osu! Bancho Server"
     : "Top score #" + index + " \u00b7 " + (formatTimeAgo(score.play_time) || "Recently") + " \u00b7 On osu! Bancho Server";
 
   const embed = new EmbedBuilder()
@@ -722,6 +714,11 @@ function createScoreEmbed(player, score, mode, scope, index = 1, attemptNum = 1)
         : urls.profile(player.id),
     )
     .setFooter({ text: footerText });
+
+  const playedAt = new Date(score.play_time);
+  if (!Number.isNaN(playedAt.getTime())) {
+    embed.setTimestamp(playedAt);
+  }
 
   embed.setDescription(
     createRecentScoreDescription(score, mode, beatmap, performance),
