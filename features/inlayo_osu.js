@@ -502,6 +502,85 @@ async function getPlayerScores(
   return scores;
 }
 
+function getVanillaMode(mode) {
+  return mode >= 4 && mode <= 6 ? mode - 4 : mode === 8 ? 0 : mode;
+}
+
+function parseMessageModeArguments(args, defaultMode) {
+  const remainingArgs = [];
+  let requestedBaseMode;
+  let requestedVariant;
+
+  for (const arg of args) {
+    const token = arg.toLowerCase().replace(/^-+/, "");
+    if (["vn", "vanilla"].includes(token)) {
+      if (requestedVariant && requestedVariant !== "vn") {
+        return { error: "Choose only one mode variant: `-vn`, `-rx`, or `-ap`." };
+      }
+      requestedVariant = "vn";
+      continue;
+    }
+    if (["rx", "relax"].includes(token)) {
+      if (requestedVariant && requestedVariant !== "rx") {
+        return { error: "Choose only one mode variant: `-vn`, `-rx`, or `-ap`." };
+      }
+      requestedVariant = "rx";
+      continue;
+    }
+    if (["ap", "autopilot"].includes(token)) {
+      if (requestedVariant && requestedVariant !== "ap") {
+        return { error: "Choose only one mode variant: `-vn`, `-rx`, or `-ap`." };
+      }
+      requestedVariant = "ap";
+      continue;
+    }
+
+    const tokenMode = MODE_TOKENS.get(token);
+    if (tokenMode === undefined) {
+      remainingArgs.push(arg);
+      continue;
+    }
+
+    const baseMode = getVanillaMode(tokenMode);
+    if (requestedBaseMode !== undefined && requestedBaseMode !== baseMode) {
+      return { error: "Choose only one game mode: `-std`, `-taiko`, `-catch`, or `-mania`." };
+    }
+    requestedBaseMode = baseMode;
+
+    const tokenVariant = tokenMode >= 4 && tokenMode <= 6
+      ? "rx"
+      : tokenMode === 8
+        ? "ap"
+        : null;
+    if (tokenVariant) {
+      if (requestedVariant && requestedVariant !== tokenVariant) {
+        return { error: "The mode and variant options conflict." };
+      }
+      requestedVariant = tokenVariant;
+    }
+  }
+
+  if (requestedBaseMode === undefined && requestedVariant === undefined) {
+    return { args: remainingArgs, mode: undefined };
+  }
+
+  const baseMode = requestedBaseMode ?? getVanillaMode(defaultMode ?? 0);
+  let mode = baseMode;
+  if (requestedVariant === "rx") {
+    if (baseMode > 2) {
+      return { error: "Relax mode is available for standard, taiko, and catch only." };
+    }
+    mode = baseMode + 4;
+  } else if (requestedVariant === "ap") {
+    if (baseMode !== 0) {
+      return { error: "Autopilot mode is available for standard only." };
+    }
+    mode = 8;
+  }
+
+  return { args: remainingArgs, mode };
+}
+
 function getOption(interaction, name) {
   return interaction.data.options?.find((option) => option.name === name)
     ?.value;
@@ -1068,6 +1147,67 @@ async function executeCommand(interaction) {
         : pageSize;
   const offset = index === undefined ? 0 : index - 1;
   const includeFailed = scope === "recent" && !spec.passes;
+  if (spec.type === "recent" && interaction.anyMode) {
+    const scanLimit = Math.max(index ?? 1, 20);
+    const modeScoreLists = await Promise.all(
+      [...SUPPORTED_MODE_VALUES].map(async (scoreMode) => ({
+        mode: scoreMode,
+        scores: await getPlayerScores(
+          player.id,
+          scoreMode,
+          "recent",
+          scanLimit,
+          includeFailed,
+          0,
+        ),
+      })),
+    );
+    const chronologicalScores = modeScoreLists
+      .flatMap(({ mode: scoreMode, scores }) =>
+        scores.map((score) => ({ mode: scoreMode, score })),
+      )
+      .sort(
+        (left, right) =>
+          new Date(right.score.play_time).getTime() -
+          new Date(left.score.play_time).getTime(),
+      );
+    const selected = chronologicalScores[offset];
+
+    if (!selected) {
+      return {
+        content: `${player.name} has no recent plays on Inlayo's osu private server.`,
+      };
+    }
+
+    let attemptNum = 1;
+    if (selected.score.beatmap?.id) {
+      for (let i = offset - 1; i >= 0; i -= 1) {
+        const previous = chronologicalScores[i];
+        if (
+          previous.mode !== selected.mode ||
+          previous.score.beatmap?.id !== selected.score.beatmap.id
+        ) {
+          break;
+        }
+        attemptNum += 1;
+      }
+    }
+
+    return {
+      content: `**Recent ${getRecentModeLabel(selected.mode)} Play for ${player.name}:**`,
+      embeds: [
+        createScoreEmbed(
+          player,
+          selected.score,
+          selected.mode,
+          "recent",
+          offset + 1,
+          attemptNum,
+        ),
+      ],
+    };
+  }
+
   const scoresRequest = getPlayerScores(
     player.id,
     mode,
@@ -1434,15 +1574,23 @@ async function handleMessage(message) {
     return;
   }
 
-  const args = (match[2] ?? "").trim().split(/\s+/).filter(Boolean);
+  let args = (match[2] ?? "").trim().split(/\s+/).filter(Boolean);
   if (spec.type === "recent" && /^\d+$/.test(args[0] ?? "")) {
     index ??= Number(args.shift());
   }
   let mode;
-  if (
-    ["profile", "top", "recent", "mode"].includes(spec.type) &&
-    args.length > 0
-  ) {
+  const defaultMode = PREFERRED_MODE_COMMANDS.has(commandName)
+    ? (getPreferredMode(message.author.id) ?? spec.mode)
+    : spec.mode;
+  if (["profile", "top", "recent"].includes(spec.type)) {
+    const parsedModeArgs = parseMessageModeArguments(args, defaultMode);
+    if (parsedModeArgs.error) {
+      await message.reply(parsedModeArgs.error);
+      return;
+    }
+    args = parsedModeArgs.args;
+    mode = parsedModeArgs.mode;
+  } else if (spec.type === "mode" && args.length > 0) {
     const requestedMode = MODE_TOKENS.get(args[args.length - 1].toLowerCase());
     if (requestedMode !== undefined) {
       mode = requestedMode;
@@ -1482,6 +1630,7 @@ async function handleMessage(message) {
 
   const interaction = {
     user: { id: message.author.id },
+    anyMode: spec.type === "recent" && commandName === "rs" && mode === undefined,
     data: {
       name: commandName,
       options: [
