@@ -99,6 +99,9 @@ const SUPPORTED_MODE_VALUES = new Set(
 );
 const PREFERRED_MODE_COMMANDS = new Set([
   "profile",
+  "u",
+  "osu",
+  "std",
   "top",
   "topscores",
   "t",
@@ -114,19 +117,19 @@ const COMMANDS = [
   {
     type: "profile",
     mode: 0,
-    names: ["profile"],
+    names: ["profile", "u", "osu", "std"],
     description: "View a player's profile and mode statistics on Inlayo's osu private server.",
   },
   {
     type: "profile",
     mode: 3,
-    names: ["profilemania", "maniaprofile", "profilem"],
+    names: ["profilemania", "maniaprofile", "profilem", "mania"],
     description: "View a player's mania profile on Inlayo's osu private server.",
   },
   {
     type: "profile",
     mode: 1,
-    names: ["profiletaiko", "taikoprofile", "profilet"],
+    names: ["profiletaiko", "taikoprofile", "profilet", "taiko"],
     description: "View a player's taiko profile on Inlayo's osu private server.",
   },
   {
@@ -141,37 +144,38 @@ const COMMANDS = [
       "catch",
       "catchthebeat",
       "fruits",
+      "ctb",
     ],
     description: "View a player's catch profile on Inlayo's osu private server.",
   },
   {
     type: "top",
     mode: 0,
-    names: ["top", "topscores", "toposu", "topstd", "topstandard", "topo", "tops", "t"],
+    names: ["top", "topscores", "toposu", "topstd", "topstandard", "topo", "tops", "t", "osutop", "ot", "st"],
     description: "View a player's top scores on Inlayo's osu private server.",
   },
   {
     type: "top",
     mode: 3,
-    names: ["topmania", "topm", "tm"],
+    names: ["topmania", "topm", "tm", "maniatop", "mt", "mtop"],
     description: "View a player's mania top scores on Inlayo's osu private server.",
   },
   {
     type: "top",
     mode: 1,
-    names: ["toptaiko", "topt", "tt"],
+    names: ["toptaiko", "topt", "tt", "taikotop"],
     description: "View a player's taiko top scores on Inlayo's osu private server.",
   },
   {
     type: "top",
     mode: 2,
-    names: ["topctb", "topc", "topcatch", "topcatchthebeat", "tc"],
+    names: ["topctb", "topc", "topcatch", "topcatchthebeat", "tc", "ctbtop", "ct"],
     description: "View a player's catch top scores on Inlayo's osu private server.",
   },
   {
     type: "recent",
     mode: 0,
-    names: ["recent", "r", "rs"],
+    names: ["recent", "r", "rs", "newplay"],
     description: "View a player's recent scores on Inlayo's osu private server.",
   },
   {
@@ -749,11 +753,12 @@ function createProfileEmbed(player, stats, mode) {
         `▸ **Playcount:** ${formatNumber(stats.plays)} · ${formatPlaytime(stats.playtime)}`,
         `▸ **Max combo:** ${formatNumber(stats.max_combo)}x`,
         `▸ **Ranks:** XH ${formatNumber(stats.xh_count)} · X ${formatNumber(stats.x_count)} · SH ${formatNumber(stats.sh_count)} · S ${formatNumber(stats.s_count)} · A ${formatNumber(stats.a_count)}`,
+        `▸ **Ranked score:** ${formatNumber(stats.rscore)} · **Total score:** ${formatNumber(stats.tscore)}`,
       ].join("\n"),
     )
     .setThumbnail(urls.avatar(player.id))
     .setFooter({
-      text: `On osu! Bancho Server · Joined ${formatJoinedDate(player.creation_time)} · Ranked score ${formatNumber(stats.rscore)} · Total score ${formatNumber(stats.tscore)}`,
+      text: `Inlayo's osu! private server · Joined ${formatJoinedDate(player.creation_time)}`,
     });
 }
 
@@ -775,8 +780,8 @@ function createScoreEmbed(player, score, mode, scope, index = 1, attemptNum = 1)
     : mapName;
   const recentTitle = `${recentMapName} +${mods}${Number.isFinite(starRating) ? ` [${starRating.toFixed(2)}★]` : ""}`;
   const footerText = isRecent
-    ? "Try #" + attemptNum + " \u00b7 On osu! Bancho Server"
-    : "Top score #" + index + " \u00b7 " + (formatTimeAgo(score.play_time) || "Recently") + " \u00b7 On osu! Bancho Server";
+    ? `Try #${attemptNum} · Inlayo's osu! private server`
+    : `Top #${index} · Inlayo's osu! private server`;
 
   const embed = new EmbedBuilder()
     .setColor(0xaaaaff)
@@ -847,7 +852,7 @@ function createScoresEmbed(player, scores, mode, page, pageSize) {
     .setURL(urls.profile(player.id))
     .setDescription(lines.join("\n").slice(0, 4096))
     .setFooter({
-      text: `On osu! Bancho Server · Page ${page + 1}`,
+      text: `Page ${page + 1} · Inlayo's osu! private server`,
     })
     .setThumbnail(urls.avatar(player.id));
 
