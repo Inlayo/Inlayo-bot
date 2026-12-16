@@ -918,6 +918,7 @@ function createRecentPaginationSession(
   hasNext,
   score,
   attemptNum,
+  mixedScores = null,
 ) {
   if (!ownerId) {
     return null;
@@ -940,6 +941,7 @@ function createRecentPaginationSession(
     hasNext,
     score,
     attemptNum,
+    mixedScores,
     expiresAt: now + TOP_SESSION_TTL,
   });
 
@@ -1198,6 +1200,22 @@ async function executeCommand(interaction) {
       }
     }
 
+    const mixedScores = chronologicalScores.map(({ mode: scoreMode, score }) => ({
+      mode: scoreMode,
+      score,
+    }));
+    const sessionId = createRecentPaginationSession(
+      player,
+      selected.mode,
+      discordUserId,
+      includeFailed,
+      offset + 1,
+      offset + 1 < mixedScores.length,
+      selected.score,
+      attemptNum,
+      mixedScores,
+    );
+
     return {
       content: `**Recent ${getRecentModeLabel(selected.mode)} Play for ${player.name}:**`,
       embeds: [
@@ -1210,6 +1228,11 @@ async function executeCommand(interaction) {
           attemptNum,
         ),
       ],
+      components: createRecentPaginationComponents(
+        sessionId,
+        offset + 1,
+        offset + 1 < mixedScores.length,
+      ),
     };
   }
 
@@ -1457,6 +1480,70 @@ async function handleRecentComponentInteraction(interaction) {
   const index = session.index + (direction === "next" ? 1 : -1);
 
   try {
+    if (session.mixedScores) {
+      const selected = session.mixedScores[index - 1];
+      if (!selected) {
+        session.hasNext = direction === "next" ? false : session.hasNext;
+        session.expiresAt = Date.now() + TOP_SESSION_TTL;
+        return {
+          content: "There are no more recent scores in that direction.",
+          embeds: [
+            createScoreEmbed(
+              session.player,
+              session.score,
+              session.mode,
+              "recent",
+              session.index,
+              session.attemptNum,
+            ),
+          ],
+          components: createRecentPaginationComponents(
+            sessionId,
+            session.index,
+            session.hasNext,
+          ),
+        };
+      }
+
+      let attemptNum = 1;
+      if (selected.score.beatmap?.id) {
+        for (let i = index - 2; i >= 0; i -= 1) {
+          const previous = session.mixedScores[i];
+          if (
+            previous.mode !== selected.mode ||
+            previous.score.beatmap?.id !== selected.score.beatmap.id
+          ) {
+            break;
+          }
+          attemptNum += 1;
+        }
+      }
+      session.index = index;
+      session.mode = selected.mode;
+      session.score = selected.score;
+      session.attemptNum = attemptNum;
+      session.hasNext = index < session.mixedScores.length;
+      session.expiresAt = Date.now() + TOP_SESSION_TTL;
+
+      return {
+        embeds: [
+          createScoreEmbed(
+            session.player,
+            selected.score,
+            selected.mode,
+            "recent",
+            index,
+            session.attemptNum,
+          ),
+        ],
+        components: createRecentPaginationComponents(
+          sessionId,
+          index,
+          session.hasNext,
+        ),
+      };
+    }
+
     const [scores, nextScores] = await Promise.all([
       getPlayerScores(
         session.player.id,
